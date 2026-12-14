@@ -1,0 +1,65 @@
+name: linux-app-builds
+
+# Fork-only helper: builds the Linux desktop app and publishes the .deb and
+# tarball both as workflow artifacts and as a pre-release on this fork.
+on:
+  push:
+    branches:
+      - linux-app-builds
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    env:
+      VERSION: 0.0.0.dev.${{ github.run_number }}.${{ github.run_attempt }}
+      TAG: linux-app-dev-${{ github.run_number }}.${{ github.run_attempt }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - name: Install GTK and WebKitGTK
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libgtk-3-dev libwebkit2gtk-4.1-dev
+      - name: Build app and packages
+        run: ./scripts/build_linux_app.sh
+      - name: Show artifacts
+        run: ls -lh dist/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ollama-app-linux-dev-${{ github.run_number }}.${{ github.run_attempt }}
+          path: |
+            dist/ollama-app_*.deb
+            dist/ollama-app-linux-*.tar.gz
+          if-no-files-found: error
+      - name: Publish pre-release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          stamp=$(date -u '+%Y-%m-%d %H:%M UTC')
+          cat > release-notes.md <<NOTES
+          Dev build of the Linux desktop app, for local testing.
+
+          - commit: \`${{ github.sha }}\`
+          - branch: \`${{ github.ref_name }}\`
+          - workflow run: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          - package version: \`${VERSION}\`
+
+          Install with \`sudo apt install ./ollama-app_${VERSION}_amd64.deb\`,
+          or extract \`ollama-app-linux-amd64.tar.gz\` and run \`usr/bin/ollama-app\`.
+          NOTES
+          gh release create "$TAG" \
+            dist/ollama-app_*.deb dist/ollama-app-linux-*.tar.gz \
+            --repo "${{ github.repository }}" \
+            --title "Linux app dev build ${{ github.run_number }}.${{ github.run_attempt }} — $stamp" \
+            --notes-file release-notes.md \
+            --prerelease
